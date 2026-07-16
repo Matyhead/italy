@@ -9,6 +9,16 @@ npm install
 npm run dev
 ```
 
+`npm run dev` spouští čistý Vite server. Ten neobsluhuje Vercel funkce, takže hlas v lokálu spadne na hlas zařízení.
+
+Pro lokální test OpenAI hlasu použij:
+
+```bash
+npx vercel dev
+```
+
+K tomu musí být `OPENAI_API_KEY` nastavený i v lokálním prostředí, ne jen ve Vercelu.
+
 ## Build
 
 ```bash

@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { getDeviceVoiceName, speakItalian, type SpeakResult } from "./audio";
+import { checkAiVoiceReadiness, getDeviceVoiceName, speakItalian, type SpeakResult, type VoiceReadiness } from "./audio";
 import tableImage from "./assets/bella-minuta-table.webp";
 import { lessons } from "./data/lessons";
 import type { Lesson, PhraseItem, QuizItem, VocabItem } from "./types";
@@ -191,7 +191,8 @@ function App() {
   const [typedAnswer, setTypedAnswer] = useState("");
   const [quizScore, setQuizScore] = useState(0);
   const [voiceBusy, setVoiceBusy] = useState(false);
-  const [voiceStatus, setVoiceStatus] = useState("Online hlas dá nejpřirozenější italštinu. Když není dostupný, použiju hlas zařízení.");
+  const [voiceStatus, setVoiceStatus] = useState("Kontroluju, jestli je připravený AI hlas.");
+  const [voiceReadiness, setVoiceReadiness] = useState<VoiceReadiness["status"]>("unknown");
   const [deviceVoice, setDeviceVoice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -200,10 +201,20 @@ function App() {
 
   useEffect(() => {
     getDeviceVoiceName().then(setDeviceVoice).catch(() => setDeviceVoice(null));
+    checkAiVoiceReadiness()
+      .then((result) => {
+        setVoiceReadiness(result.status);
+        setVoiceStatus(result.message);
+      })
+      .catch(() => {
+        setVoiceReadiness("unknown");
+        setVoiceStatus("AI hlas teď neodpověděl, použiju hlas zařízení.");
+      });
   }, []);
 
   const today = getLocalDate();
   const totalSessions = useMemo(() => countSessions(progress), [progress]);
+  const suggestedLesson = lessons[totalSessions % lessons.length];
   const activeLesson = lessons.find((lesson) => lesson.id === activeLessonId) ?? lessons[0];
   const activeLessonIndex = lessons.findIndex((lesson) => lesson.id === activeLesson.id);
   const currentCycle = Math.floor(totalSessions / lessons.length) + 1;
@@ -239,6 +250,15 @@ function App() {
     const result: SpeakResult = await speakItalian(text, { slow });
     setVoiceStatus(result.message);
     setVoiceBusy(false);
+  }
+
+  function startDailyLesson() {
+    openLesson(suggestedLesson.id, "train");
+    setPracticeMode("listen");
+    window.setTimeout(() => {
+      document.querySelector(".learning-surface")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+    void playItalian(suggestedLesson.phrases[0]?.it ?? suggestedLesson.words[0]?.it ?? "Ciao", true);
   }
 
   function updateConfidence(lesson: Lesson, word: VocabItem, delta: number) {
@@ -376,7 +396,7 @@ function App() {
               <span>{activeLesson.scene}</span>
             </div>
             <div className="quick-actions">
-              <button className="primary-button" type="button" onClick={() => setActiveTab("lesson")}>
+              <button className="primary-button" type="button" onClick={startDailyLesson}>
                 <Play size={18} />
                 Spustit
               </button>
@@ -459,11 +479,16 @@ function App() {
 
           <VoicePanel
             lesson={activeLesson}
+            suggestedLesson={suggestedLesson}
+            onStart={startDailyLesson}
             onSpeak={playItalian}
             voiceBusy={voiceBusy}
             voiceStatus={voiceStatus}
+            voiceReadiness={voiceReadiness}
             deviceVoice={deviceVoice}
           />
+
+          <GuidePanel suggestedLesson={suggestedLesson} totalSessions={totalSessions} />
 
           <nav className="tabs" aria-label="Učicí režimy">
             {tabItems.map(({ id, label, icon: Icon }) => (
@@ -550,21 +575,27 @@ function App() {
 
 function VoicePanel({
   lesson,
+  suggestedLesson,
+  onStart,
   onSpeak,
   voiceBusy,
   voiceStatus,
+  voiceReadiness,
   deviceVoice,
 }: {
   lesson: Lesson;
+  suggestedLesson: Lesson;
+  onStart: () => void;
   onSpeak: (text: string, slow?: boolean) => void;
   voiceBusy: boolean;
   voiceStatus: string;
+  voiceReadiness: VoiceReadiness["status"];
   deviceVoice: string | null;
 }) {
   const sample = lesson.phrases[0]?.it ?? lesson.words[0]?.it ?? "Ciao";
 
   return (
-    <section className="voice-panel" data-accent={lesson.accent}>
+    <section className="voice-panel" data-accent={lesson.accent} data-status={voiceReadiness}>
       <div className="voice-copy">
         <span className="eyebrow">
           <Sparkles size={15} />
@@ -575,6 +606,10 @@ function VoicePanel({
         <small className="voice-disclosure">Syntetický hlas, ne nahrávka člověka.</small>
       </div>
       <div className="voice-actions">
+        <button className="primary-button voice-start-button" type="button" onClick={onStart} disabled={voiceBusy}>
+          <Play size={18} />
+          Spustit den {suggestedLesson.day}
+        </button>
         <button className="secondary-button" type="button" onClick={() => onSpeak(sample, true)} disabled={voiceBusy}>
           <Ear size={18} />
           Pomalu
@@ -585,6 +620,43 @@ function VoicePanel({
         </button>
       </div>
       <span className="voice-fallback">{deviceVoice ? `Fallback: ${deviceVoice}` : "Fallback: hlas zařízení"}</span>
+    </section>
+  );
+}
+
+function GuidePanel({
+  suggestedLesson,
+  totalSessions,
+}: {
+  suggestedLesson: Lesson;
+  totalSessions: number;
+}) {
+  return (
+    <section className="guide-panel">
+      <div className="guide-main">
+        <span className="eyebrow">Kde začít</span>
+        <h2>Dnes začni lekcí {suggestedLesson.day}: {suggestedLesson.title}</h2>
+        <p>
+          Každý den stačí pár minut: poslech, zopakovat nahlas, krátký trénink a test. Po zapsání porce se příště nabídne další lekce.
+        </p>
+      </div>
+      <div className="guide-steps" aria-label="Postup učení">
+        <div>
+          <strong>1</strong>
+          <span>Poslech</span>
+        </div>
+        <div>
+          <strong>2</strong>
+          <span>Nahlas</span>
+        </div>
+        <div>
+          <strong>3</strong>
+          <span>Test</span>
+        </div>
+      </div>
+      <p className="guide-note">
+        Máš hotovo {totalSessions} porcí. Když má mamka chuť, může stejný den udělat další lekce; aplikace ji nebude brzdit.
+      </p>
     </section>
   );
 }

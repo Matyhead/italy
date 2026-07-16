@@ -1,5 +1,11 @@
 const MAX_TEXT_LENGTH = 420;
 
+function setCors(response) {
+  response.setHeader("Access-Control-Allow-Origin", "*");
+  response.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  response.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+}
+
 async function readBody(request) {
   if (request.body) {
     return typeof request.body === "string" ? JSON.parse(request.body) : request.body;
@@ -13,8 +19,24 @@ async function readBody(request) {
 }
 
 export default async function handler(request, response) {
+  setCors(response);
+
+  if (request.method === "OPTIONS") {
+    response.status(204).end();
+    return;
+  }
+
+  if (request.method === "GET") {
+    response.status(process.env.OPENAI_API_KEY ? 200 : 503).json({
+      ready: Boolean(process.env.OPENAI_API_KEY),
+      model: "gpt-4o-mini-tts",
+      voice: "marin",
+    });
+    return;
+  }
+
   if (request.method !== "POST") {
-    response.setHeader("Allow", "POST");
+    response.setHeader("Allow", "GET,POST,OPTIONS");
     response.status(405).json({ error: "Method not allowed" });
     return;
   }

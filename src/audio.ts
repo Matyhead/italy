@@ -4,6 +4,24 @@ export type SpeakResult = {
   voiceName?: string;
 };
 
+export type VoiceReadiness =
+  | {
+      status: "ready";
+      message: string;
+    }
+  | {
+      status: "local-dev";
+      message: string;
+    }
+  | {
+      status: "missing-key";
+      message: string;
+    }
+  | {
+      status: "unknown";
+      message: string;
+    };
+
 type SpeakOptions = {
   slow?: boolean;
 };
@@ -183,4 +201,56 @@ export async function speakItalian(text: string, options: SpeakOptions = {}): Pr
 export async function getDeviceVoiceName() {
   const voice = await getBestItalianVoice();
   return voice?.name ?? null;
+}
+
+export async function checkAiVoiceReadiness(): Promise<VoiceReadiness> {
+  try {
+    const response = await fetch("/api/speak", {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+      },
+    });
+
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.includes("application/json")) {
+      return {
+        status: "local-dev",
+        message: "Na lokálním Vite serveru běží fallback. Na Vercelu se použije AI hlas.",
+      };
+    }
+
+    const payload = (await response.json()) as { ready?: boolean };
+
+    if (response.ok && payload.ready) {
+      return {
+        status: "ready",
+        message: "AI hlas je připravený.",
+      };
+    }
+
+    if (response.status === 404) {
+      return {
+        status: "local-dev",
+        message: "Na lokálním Vite serveru běží fallback. Na Vercelu se použije AI hlas.",
+      };
+    }
+
+    if (response.status === 503) {
+      return {
+        status: "missing-key",
+        message: "AI hlas čeká na OPENAI_API_KEY ve Vercelu.",
+      };
+    }
+
+    return {
+      status: "unknown",
+      message: "AI hlas teď neodpověděl, použiju hlas zařízení.",
+    };
+  } catch {
+    return {
+      status: "unknown",
+      message: "AI hlas teď neodpověděl, použiju hlas zařízení.",
+    };
+  }
 }
