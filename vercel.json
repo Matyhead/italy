@@ -2,5 +2,10 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "framework": "vite",
+  "functions": {
+    "api/speak.js": {
+      "maxDuration": 15
+    }
+  },
   "cleanUrls": true
 }

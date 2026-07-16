@@ -23,4 +23,14 @@ Projekt je připravený jako Vite aplikace. Na Vercelu stačí importovat repozi
 - output directory: `dist`
 - framework: `vite`
 
+## Kvalitní italský hlas
+
+Aplikace má serverless endpoint `api/speak.js`, který používá OpenAI Text to Speech. Ve Vercelu nastav environment variable:
+
+```bash
+OPENAI_API_KEY=...
+```
+
+Když klíč není nastavený, aplikace automaticky spadne zpět na nejlepší italský hlas dostupný v zařízení. Ten ale nemusí znít dobře, proto je pro reálné učení lepší produkční AI hlas.
+
 Obsah lekcí je v `src/data/lessons.ts`. Přidání další lekce znamená doplnit další objekt se slovíčky, větami a testem.

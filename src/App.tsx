@@ -4,6 +4,8 @@ import {
   CalendarCheck,
   Check,
   ChevronRight,
+  Dumbbell,
+  Ear,
   Flame,
   Headphones,
   Home,
@@ -12,16 +14,19 @@ import {
   Play,
   RefreshCcw,
   RotateCcw,
+  Sparkles,
   Trophy,
   Volume2,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { getDeviceVoiceName, speakItalian, type SpeakResult } from "./audio";
 import tableImage from "./assets/bella-minuta-table.webp";
 import { lessons } from "./data/lessons";
-import type { Lesson, QuizItem, VocabItem } from "./types";
+import type { Lesson, PhraseItem, QuizItem, VocabItem } from "./types";
 
-type TabId = "lesson" | "cards" | "quiz" | "journey";
+type TabId = "lesson" | "train" | "cards" | "quiz" | "journey";
+type PracticeMode = "listen" | "write" | "shadow";
 
 type ProgressState = {
   completedCounts: Record<string, number>;
@@ -30,9 +35,19 @@ type ProgressState = {
   streak: number;
   confidence: Record<string, number>;
   totalMinutes: number;
+  trainingCount: number;
 };
 
-const STORAGE_KEY = "bella-minuta-progress-v1";
+type ListeningItem = {
+  id: string;
+  it: string;
+  cs: string;
+  type: "word" | "phrase";
+  word?: VocabItem;
+};
+
+const STORAGE_KEY = "bella-minuta-progress-v2";
+const LEGACY_STORAGE_KEY = "bella-minuta-progress-v1";
 
 const emptyProgress: ProgressState = {
   completedCounts: {},
@@ -41,13 +56,21 @@ const emptyProgress: ProgressState = {
   streak: 0,
   confidence: {},
   totalMinutes: 0,
+  trainingCount: 0,
 };
 
 const tabItems: Array<{ id: TabId; label: string; icon: typeof BookOpen }> = [
   { id: "lesson", label: "Lekce", icon: BookOpen },
+  { id: "train", label: "Trénink", icon: Dumbbell },
   { id: "cards", label: "Kartičky", icon: Brain },
   { id: "quiz", label: "Test", icon: ListChecks },
   { id: "journey", label: "Cesta", icon: Map },
+];
+
+const practiceModes: Array<{ id: PracticeMode; label: string }> = [
+  { id: "listen", label: "Poslech" },
+  { id: "write", label: "Doplň" },
+  { id: "shadow", label: "Nahlas" },
 ];
 
 function getLocalDate(date = new Date()) {
@@ -70,7 +93,7 @@ function countSessions(progress: ProgressState) {
 
 function loadProgress(): ProgressState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return emptyProgress;
     const parsed = JSON.parse(raw) as Partial<ProgressState>;
     return {
@@ -79,6 +102,7 @@ function loadProgress(): ProgressState {
       completedCounts: parsed.completedCounts ?? {},
       completedDates: parsed.completedDates ?? [],
       confidence: parsed.confidence ?? {},
+      trainingCount: parsed.trainingCount ?? 0,
     };
   } catch {
     return emptyProgress;
@@ -103,20 +127,53 @@ function clampScore(value: number) {
   return Math.max(0, Math.min(3, value));
 }
 
-function speakItalian(text: string) {
-  if (!("speechSynthesis" in window)) return;
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = "it-IT";
-  utterance.rate = 0.86;
-  utterance.pitch = 1;
-  window.speechSynthesis.speak(utterance);
-}
-
 function nextStreak(previousDate: string | null, today: string, currentStreak: number) {
   if (previousDate === today) return currentStreak;
   if (previousDate && addDays(previousDate, 1) === today) return currentStreak + 1;
   return 1;
+}
+
+function buildListeningItems(lesson: Lesson): ListeningItem[] {
+  return [
+    ...lesson.words.map((word) => ({
+      id: `word:${word.it}`,
+      it: word.it,
+      cs: word.cs,
+      type: "word" as const,
+      word,
+    })),
+    ...lesson.phrases.map((phrase) => ({
+      id: `phrase:${phrase.it}`,
+      it: phrase.it,
+      cs: phrase.cs,
+      type: "phrase" as const,
+    })),
+  ];
+}
+
+function allTranslations() {
+  return Array.from(
+    new Set(
+      lessons.flatMap((lesson) => [
+        ...lesson.words.map((word) => word.cs),
+        ...lesson.phrases.map((phrase) => phrase.cs),
+      ]),
+    ),
+  );
+}
+
+function makeChoices(correct: string, seed: number) {
+  const pool = allTranslations().filter((value) => value !== correct);
+  const rotated = [...pool.slice(seed % Math.max(pool.length, 1)), ...pool.slice(0, seed % Math.max(pool.length, 1))];
+  return [correct, ...rotated.slice(0, 3)].sort((a, b) => a.localeCompare(b, "cs"));
+}
+
+function getCloze(phrase: PhraseItem) {
+  const cleanWords = phrase.it.replace(/[!?.,]/g, "").split(" ").filter(Boolean);
+  const missingIndex = cleanWords.length > 3 ? 1 : 0;
+  const answer = cleanWords[missingIndex] ?? phrase.it;
+  const display = cleanWords.map((word, index) => (index === missingIndex ? "____" : word)).join(" ");
+  return { answer, display };
 }
 
 function App() {
@@ -126,16 +183,24 @@ function App() {
     return lessons[countSessions(loaded) % lessons.length].id;
   });
   const [activeTab, setActiveTab] = useState<TabId>("lesson");
+  const [practiceMode, setPracticeMode] = useState<PracticeMode>("listen");
   const [cardIndex, setCardIndex] = useState(0);
   const [cardFlipped, setCardFlipped] = useState(false);
   const [quizIndex, setQuizIndex] = useState(0);
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
   const [typedAnswer, setTypedAnswer] = useState("");
   const [quizScore, setQuizScore] = useState(0);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState("Online hlas dá nejpřirozenější italštinu. Když není dostupný, použiju hlas zařízení.");
+  const [deviceVoice, setDeviceVoice] = useState<string | null>(null);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
   }, [progress]);
+
+  useEffect(() => {
+    getDeviceVoiceName().then(setDeviceVoice).catch(() => setDeviceVoice(null));
+  }, []);
 
   const today = getLocalDate();
   const totalSessions = useMemo(() => countSessions(progress), [progress]);
@@ -161,12 +226,20 @@ function App() {
   const reviewWords = allWords
     .filter((item) => item.confidence < 3)
     .sort((a, b) => a.confidence - b.confidence || a.lesson.day - b.lesson.day)
-    .slice(0, 5);
+    .slice(0, 6);
 
   const knownWords = allWords.filter((item) => item.confidence >= 2).length;
   const completedThisLesson = progress.completedCounts[activeLesson.id] ?? 0;
   const quizDone = quizIndex >= activeLesson.quiz.length;
   const activeCard = activeLesson.words[cardIndex];
+
+  async function playItalian(text: string, slow = false) {
+    setVoiceBusy(true);
+    setVoiceStatus(slow ? "Připravuju pomalý poslech..." : "Připravuju hlas...");
+    const result: SpeakResult = await speakItalian(text, { slow });
+    setVoiceStatus(result.message);
+    setVoiceBusy(false);
+  }
 
   function updateConfidence(lesson: Lesson, word: VocabItem, delta: number) {
     const key = wordKey(lesson.id, word);
@@ -176,6 +249,14 @@ function App() {
         ...current.confidence,
         [key]: clampScore((current.confidence[key] ?? 0) + delta),
       },
+    }));
+  }
+
+  function recordTrainingWin(lesson: Lesson, word?: VocabItem) {
+    if (word) updateConfidence(lesson, word, 1);
+    setProgress((current) => ({
+      ...current,
+      trainingCount: current.trainingCount + 1,
     }));
   }
 
@@ -299,9 +380,9 @@ function App() {
                 <Play size={18} />
                 Spustit
               </button>
-              <button className="secondary-button" type="button" onClick={() => setActiveTab("quiz")}>
-                <ListChecks size={18} />
-                Test
+              <button className="secondary-button" type="button" onClick={() => setActiveTab("train")}>
+                <Dumbbell size={18} />
+                Trénink
               </button>
             </div>
           </section>
@@ -316,8 +397,8 @@ function App() {
               <span>slov</span>
             </div>
             <div>
-              <strong>{progress.totalMinutes}</strong>
-              <span>min</span>
+              <strong>{progress.trainingCount}</strong>
+              <span>drilů</span>
             </div>
           </section>
 
@@ -328,7 +409,7 @@ function App() {
             </div>
             <div className="review-list">
               {reviewWords.map(({ lesson, word, key, confidence }) => (
-                <button key={key} className="review-row" type="button" onClick={() => openLesson(lesson.id, "cards")}>
+                <button key={key} className="review-row" type="button" onClick={() => openLesson(lesson.id, "train")}>
                   <span>
                     <strong>{word.it}</strong>
                     <small>{word.cs}</small>
@@ -376,6 +457,14 @@ function App() {
             </div>
           </section>
 
+          <VoicePanel
+            lesson={activeLesson}
+            onSpeak={playItalian}
+            voiceBusy={voiceBusy}
+            voiceStatus={voiceStatus}
+            deviceVoice={deviceVoice}
+          />
+
           <nav className="tabs" aria-label="Učicí režimy">
             {tabItems.map(({ id, label, icon: Icon }) => (
               <button
@@ -394,7 +483,23 @@ function App() {
 
           <section className="learning-surface" data-accent={activeLesson.accent}>
             {activeTab === "lesson" ? (
-              <LessonView lesson={activeLesson} onComplete={markLessonComplete} completedCount={completedThisLesson} />
+              <LessonView
+                lesson={activeLesson}
+                onComplete={markLessonComplete}
+                completedCount={completedThisLesson}
+                onSpeak={playItalian}
+                voiceBusy={voiceBusy}
+              />
+            ) : null}
+            {activeTab === "train" ? (
+              <TrainingView
+                lesson={activeLesson}
+                mode={practiceMode}
+                setMode={setPracticeMode}
+                onSpeak={playItalian}
+                voiceBusy={voiceBusy}
+                onTrainingWin={recordTrainingWin}
+              />
             ) : null}
             {activeTab === "cards" ? (
               <CardsView
@@ -409,6 +514,8 @@ function App() {
                   setCardIndex(0);
                   setCardFlipped(false);
                 }}
+                onSpeak={playItalian}
+                voiceBusy={voiceBusy}
               />
             ) : null}
             {activeTab === "quiz" ? (
@@ -441,14 +548,59 @@ function App() {
   );
 }
 
+function VoicePanel({
+  lesson,
+  onSpeak,
+  voiceBusy,
+  voiceStatus,
+  deviceVoice,
+}: {
+  lesson: Lesson;
+  onSpeak: (text: string, slow?: boolean) => void;
+  voiceBusy: boolean;
+  voiceStatus: string;
+  deviceVoice: string | null;
+}) {
+  const sample = lesson.phrases[0]?.it ?? lesson.words[0]?.it ?? "Ciao";
+
+  return (
+    <section className="voice-panel" data-accent={lesson.accent}>
+      <div className="voice-copy">
+        <span className="eyebrow">
+          <Sparkles size={15} />
+          Výslovnost
+        </span>
+        <strong>AI hlas pro italštinu</strong>
+        <small>{voiceStatus}</small>
+        <small className="voice-disclosure">Syntetický hlas, ne nahrávka člověka.</small>
+      </div>
+      <div className="voice-actions">
+        <button className="secondary-button" type="button" onClick={() => onSpeak(sample, true)} disabled={voiceBusy}>
+          <Ear size={18} />
+          Pomalu
+        </button>
+        <button className="primary-button" type="button" onClick={() => onSpeak(sample)} disabled={voiceBusy}>
+          <Volume2 size={18} />
+          Ukázka
+        </button>
+      </div>
+      <span className="voice-fallback">{deviceVoice ? `Fallback: ${deviceVoice}` : "Fallback: hlas zařízení"}</span>
+    </section>
+  );
+}
+
 function LessonView({
   lesson,
   completedCount,
   onComplete,
+  onSpeak,
+  voiceBusy,
 }: {
   lesson: Lesson;
   completedCount: number;
   onComplete: () => void;
+  onSpeak: (text: string, slow?: boolean) => void;
+  voiceBusy: boolean;
 }) {
   return (
     <div className="lesson-view">
@@ -457,7 +609,7 @@ function LessonView({
           <span className="eyebrow">Slovíčka</span>
           <h2>{lesson.scene}</h2>
         </div>
-        <button className="secondary-button" type="button" onClick={() => speakItalian(lesson.phrases[0].it)}>
+        <button className="secondary-button" type="button" onClick={() => onSpeak(lesson.phrases[0].it)} disabled={voiceBusy}>
           <Volume2 size={18} />
           Poslech
         </button>
@@ -466,9 +618,14 @@ function LessonView({
       <div className="word-table">
         {lesson.words.map((word) => (
           <div className="word-row" key={word.it}>
-            <button className="icon-button" type="button" onClick={() => speakItalian(word.it)} title="Přehrát" aria-label={`Přehrát ${word.it}`}>
-              <Volume2 size={18} />
-            </button>
+            <div className="word-actions">
+              <button className="icon-button" type="button" onClick={() => onSpeak(word.it)} disabled={voiceBusy} title="Přehrát" aria-label={`Přehrát ${word.it}`}>
+                <Volume2 size={18} />
+              </button>
+              <button className="icon-button slow-button" type="button" onClick={() => onSpeak(word.it, true)} disabled={voiceBusy} title="Pomalu" aria-label={`Pomalu ${word.it}`}>
+                <Ear size={17} />
+              </button>
+            </div>
             <div>
               <strong>{word.it}</strong>
               <span>{word.hint}</span>
@@ -482,7 +639,7 @@ function LessonView({
       <div className="phrase-block">
         <span className="eyebrow">Věty</span>
         {lesson.phrases.map((phrase) => (
-          <button className="phrase-row" key={phrase.it} type="button" onClick={() => speakItalian(phrase.it)}>
+          <button className="phrase-row" key={phrase.it} type="button" onClick={() => onSpeak(phrase.it)} disabled={voiceBusy}>
             <span>{phrase.it}</span>
             <small>{phrase.cs}</small>
             <Volume2 size={17} />
@@ -501,6 +658,226 @@ function LessonView({
   );
 }
 
+function TrainingView({
+  lesson,
+  mode,
+  setMode,
+  onSpeak,
+  voiceBusy,
+  onTrainingWin,
+}: {
+  lesson: Lesson;
+  mode: PracticeMode;
+  setMode: (mode: PracticeMode) => void;
+  onSpeak: (text: string, slow?: boolean) => void;
+  voiceBusy: boolean;
+  onTrainingWin: (lesson: Lesson, word?: VocabItem) => void;
+}) {
+  const items = useMemo(() => buildListeningItems(lesson), [lesson]);
+  const [listenIndex, setListenIndex] = useState(0);
+  const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
+  const [writeIndex, setWriteIndex] = useState(0);
+  const [writeAnswer, setWriteAnswer] = useState("");
+  const [writeResult, setWriteResult] = useState<"correct" | "wrong" | null>(null);
+  const [shadowIndex, setShadowIndex] = useState(0);
+  const [shadowDone, setShadowDone] = useState(false);
+
+  useEffect(() => {
+    setListenIndex(0);
+    setSelectedChoice(null);
+    setWriteIndex(0);
+    setWriteAnswer("");
+    setWriteResult(null);
+    setShadowIndex(0);
+    setShadowDone(false);
+  }, [lesson.id]);
+
+  const listenItem = items[listenIndex % items.length];
+  const listenChoices = makeChoices(listenItem.cs, listenIndex + lesson.day);
+  const writePhrase = lesson.phrases[writeIndex % lesson.phrases.length];
+  const cloze = getCloze(writePhrase);
+  const shadowPhrase = lesson.phrases[shadowIndex % lesson.phrases.length];
+
+  function chooseListening(choice: string) {
+    if (selectedChoice) return;
+    setSelectedChoice(choice);
+    if (normalizeAnswer(choice) === normalizeAnswer(listenItem.cs)) {
+      onTrainingWin(lesson, listenItem.word);
+    }
+  }
+
+  function nextListening() {
+    setSelectedChoice(null);
+    setListenIndex((index) => index + 1);
+  }
+
+  function submitWriting() {
+    const correct = normalizeAnswer(writeAnswer) === normalizeAnswer(cloze.answer);
+    setWriteResult(correct ? "correct" : "wrong");
+    if (correct) onTrainingWin(lesson);
+  }
+
+  function nextWriting() {
+    setWriteAnswer("");
+    setWriteResult(null);
+    setWriteIndex((index) => index + 1);
+  }
+
+  function markShadowDone() {
+    setShadowDone(true);
+    onTrainingWin(lesson);
+  }
+
+  function nextShadow() {
+    setShadowDone(false);
+    setShadowIndex((index) => index + 1);
+  }
+
+  return (
+    <div className="training-view">
+      <div className="surface-heading">
+        <div>
+          <span className="eyebrow">Trénink</span>
+          <h2>{lesson.title}</h2>
+        </div>
+      </div>
+
+      <div className="mode-switch" role="tablist" aria-label="Typ tréninku">
+        {practiceModes.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={mode === item.id ? "is-active" : ""}
+            onClick={() => setMode(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {mode === "listen" ? (
+        <section className="drill-card">
+          <div className="drill-topline">
+            <span>{listenItem.type === "word" ? "Rozumím slovu" : "Rozumím větě"}</span>
+            <strong>{listenIndex + 1}</strong>
+          </div>
+          <div className="drill-listen-actions">
+            <button className="primary-button" type="button" onClick={() => onSpeak(listenItem.it)} disabled={voiceBusy}>
+              <Volume2 size={18} />
+              Přehrát
+            </button>
+            <button className="secondary-button" type="button" onClick={() => onSpeak(listenItem.it, true)} disabled={voiceBusy}>
+              <Ear size={18} />
+              Pomalu
+            </button>
+          </div>
+          <div className="choice-grid train-choice-grid">
+            {listenChoices.map((choice) => {
+              const correct = normalizeAnswer(choice) === normalizeAnswer(listenItem.cs);
+              const selected = selectedChoice === choice;
+              return (
+                <button
+                  key={choice}
+                  type="button"
+                  className={`choice-button ${selected ? "is-selected" : ""} ${selectedChoice && correct ? "is-correct" : ""}`}
+                  onClick={() => chooseListening(choice)}
+                  disabled={Boolean(selectedChoice)}
+                >
+                  {choice}
+                </button>
+              );
+            })}
+          </div>
+          {selectedChoice ? (
+            <div className={`answer-feedback ${normalizeAnswer(selectedChoice) === normalizeAnswer(listenItem.cs) ? "is-correct" : "is-wrong"}`}>
+              <strong>{normalizeAnswer(selectedChoice) === normalizeAnswer(listenItem.cs) ? "Sedí" : "Správně je"}</strong>
+              <span>{listenItem.it} · {listenItem.cs}</span>
+              <button className="secondary-button" type="button" onClick={nextListening}>
+                Další
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {mode === "write" ? (
+        <section className="drill-card">
+          <div className="drill-topline">
+            <span>Doplň italské slovo</span>
+            <strong>{writeIndex + 1}</strong>
+          </div>
+          <button className="phrase-prompt" type="button" onClick={() => onSpeak(writePhrase.it, true)} disabled={voiceBusy}>
+            <span>{cloze.display}</span>
+            <Volume2 size={18} />
+          </button>
+          <div className="typed-answer">
+            <input
+              value={writeAnswer}
+              onChange={(event) => setWriteAnswer(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") submitWriting();
+              }}
+              disabled={Boolean(writeResult)}
+              aria-label="Doplněné slovo"
+              placeholder="napiš chybějící slovo"
+            />
+            <button className="primary-button" type="button" onClick={submitWriting} disabled={Boolean(writeResult) || !writeAnswer.trim()}>
+              <Check size={18} />
+              Zkontrolovat
+            </button>
+          </div>
+          {writeResult ? (
+            <div className={`answer-feedback ${writeResult === "correct" ? "is-correct" : "is-wrong"}`}>
+              <strong>{writeResult === "correct" ? "Přesně" : "Správné slovo"}</strong>
+              <span>{cloze.answer}</span>
+              <button className="secondary-button" type="button" onClick={nextWriting}>
+                Další
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {mode === "shadow" ? (
+        <section className="drill-card">
+          <div className="drill-topline">
+            <span>Řekni nahlas po hlasu</span>
+            <strong>{shadowIndex + 1}</strong>
+          </div>
+          <div className="shadow-phrase">
+            <strong>{shadowPhrase.it}</strong>
+            <small>{shadowPhrase.cs}</small>
+          </div>
+          <div className="drill-listen-actions">
+            <button className="primary-button" type="button" onClick={() => onSpeak(shadowPhrase.it)} disabled={voiceBusy}>
+              <Volume2 size={18} />
+              Normálně
+            </button>
+            <button className="secondary-button" type="button" onClick={() => onSpeak(shadowPhrase.it, true)} disabled={voiceBusy}>
+              <Ear size={18} />
+              Pomalu
+            </button>
+          </div>
+          <div className="shadow-actions">
+            <button className="primary-button" type="button" onClick={markShadowDone} disabled={shadowDone}>
+              <Check size={18} />
+              Řekla jsem to
+            </button>
+            {shadowDone ? (
+              <button className="secondary-button" type="button" onClick={nextShadow}>
+                Další věta
+                <ChevronRight size={18} />
+              </button>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
 function CardsView({
   lesson,
   card,
@@ -510,6 +887,8 @@ function CardsView({
   setFlipped,
   advanceCard,
   resetCards,
+  onSpeak,
+  voiceBusy,
 }: {
   lesson: Lesson;
   card: VocabItem | undefined;
@@ -519,6 +898,8 @@ function CardsView({
   setFlipped: (value: boolean) => void;
   advanceCard: (delta: number) => void;
   resetCards: () => void;
+  onSpeak: (text: string, slow?: boolean) => void;
+  voiceBusy: boolean;
 }) {
   if (!card) {
     return (
@@ -541,9 +922,14 @@ function CardsView({
           <span className="eyebrow">Kartička {cardIndex + 1} z {totalCards}</span>
           <h2>{lesson.title}</h2>
         </div>
-        <button className="icon-button" type="button" onClick={() => speakItalian(card.it)} title="Přehrát" aria-label={`Přehrát ${card.it}`}>
-          <Volume2 size={19} />
-        </button>
+        <div className="compact-audio-actions">
+          <button className="icon-button" type="button" onClick={() => onSpeak(card.it, true)} disabled={voiceBusy} title="Pomalu" aria-label={`Pomalu ${card.it}`}>
+            <Ear size={18} />
+          </button>
+          <button className="icon-button" type="button" onClick={() => onSpeak(card.it)} disabled={voiceBusy} title="Přehrát" aria-label={`Přehrát ${card.it}`}>
+            <Volume2 size={19} />
+          </button>
+        </div>
       </div>
 
       <button className={`flashcard ${flipped ? "is-flipped" : ""}`} type="button" onClick={() => setFlipped(!flipped)}>

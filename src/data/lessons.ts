@@ -1,4 +1,5 @@
 import type { Lesson } from "../types";
+import { extraLessons } from "./extraLessons";
 
 export const lessons: Lesson[] = [
   {
@@ -301,4 +302,5 @@ export const lessons: Lesson[] = [
       { prompt: "Doplň: Che ___!", answer: "bello" },
     ],
   },
+  ...extraLessons,
 ];
