@@ -389,6 +389,16 @@ button:disabled {
   background: var(--basil);
 }
 
+.topic-button.is-pending:not(.is-active) {
+  color: #6f7772;
+  background: #f4f6f4;
+}
+
+.topic-button.is-complete:not(.is-active) {
+  border-color: color-mix(in srgb, var(--basil) 28%, var(--line));
+  background: #f1f8f3;
+}
+
 .workbench {
   display: grid;
   gap: 14px;
@@ -499,15 +509,6 @@ button:disabled {
   box-shadow: var(--shadow);
 }
 
-.voice-panel[data-status="ready"] {
-  background: color-mix(in srgb, var(--basil) 8%, #ffffff);
-}
-
-.voice-panel[data-status="local-dev"],
-.voice-panel[data-status="missing-key"] {
-  background: #fff8f1;
-}
-
 .voice-panel[data-accent="tomato"] {
   --accent: var(--tomato);
 }
@@ -540,8 +541,7 @@ button:disabled {
 }
 
 .voice-copy strong,
-.voice-copy small,
-.voice-fallback {
+.voice-copy small {
   overflow-wrap: anywhere;
 }
 
@@ -549,28 +549,15 @@ button:disabled {
   font-size: 1.02rem;
 }
 
-.voice-copy small,
-.voice-fallback {
+.voice-copy small {
   color: var(--muted);
   font-size: 0.84rem;
   font-weight: 700;
 }
 
-.voice-disclosure {
-  color: #7a5f12;
-}
-
 .voice-actions {
   display: inline-flex;
   gap: 8px;
-}
-
-.voice-start-button {
-  background: var(--tomato);
-}
-
-.voice-fallback {
-  grid-column: 1 / -1;
 }
 
 .guide-panel {
@@ -606,6 +593,12 @@ button:disabled {
 
 .guide-main p {
   margin-top: 9px;
+}
+
+.guide-start-button {
+  width: fit-content;
+  margin-top: 14px;
+  background: var(--tomato);
 }
 
 .guide-steps {
@@ -648,7 +641,7 @@ button:disabled {
 
 .tabs {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -1052,9 +1045,33 @@ button:disabled {
   padding: 14px;
 }
 
-.journey-tile.is-active {
+.journey-tile.is-current {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+.journey-tile.is-complete {
+  border-color: color-mix(in srgb, var(--basil) 32%, var(--line));
+  background: #f1f8f3;
+}
+
+.journey-tile.is-pending {
+  color: #75807a;
+  background: #f5f6f5;
+  box-shadow: none;
+}
+
+.journey-tile.is-pending .journey-day {
+  background: #aeb7b1;
+}
+
+.journey-tile.is-pending small {
+  color: #7d8781;
+}
+
+.journey-tile.is-pending .journey-count {
+  color: #68736d;
+  background: #e9ede9;
 }
 
 .journey-day {
@@ -1127,7 +1144,7 @@ button:disabled {
   }
 
   .side-panel {
-    order: 2;
+    display: none;
   }
 
   .side-panel,
@@ -1181,12 +1198,12 @@ button:disabled {
     grid-template-columns: 1fr 1fr;
   }
 
-  .voice-start-button {
-    grid-column: 1 / -1;
-  }
-
   .voice-actions .primary-button,
   .voice-actions .secondary-button {
+    width: 100%;
+  }
+
+  .guide-start-button {
     width: 100%;
   }
 

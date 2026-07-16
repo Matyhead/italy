@@ -1,6 +1,5 @@
 import {
   BookOpen,
-  Brain,
   CalendarCheck,
   Check,
   ChevronRight,
@@ -9,7 +8,6 @@ import {
   Flame,
   Headphones,
   Home,
-  ListChecks,
   Map,
   Play,
   RefreshCcw,
@@ -20,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { checkAiVoiceReadiness, getDeviceVoiceName, speakItalian, type SpeakResult, type VoiceReadiness } from "./audio";
+import { speakItalian } from "./audio";
 import tableImage from "./assets/bella-minuta-table.webp";
 import { lessons } from "./data/lessons";
 import type { Lesson, PhraseItem, QuizItem, VocabItem } from "./types";
@@ -60,11 +58,9 @@ const emptyProgress: ProgressState = {
 };
 
 const tabItems: Array<{ id: TabId; label: string; icon: typeof BookOpen }> = [
-  { id: "lesson", label: "Lekce", icon: BookOpen },
-  { id: "train", label: "Trénink", icon: Dumbbell },
-  { id: "cards", label: "Kartičky", icon: Brain },
-  { id: "quiz", label: "Test", icon: ListChecks },
-  { id: "journey", label: "Cesta", icon: Map },
+  { id: "lesson", label: "Učit se", icon: BookOpen },
+  { id: "train", label: "Procvičit", icon: Dumbbell },
+  { id: "journey", label: "Dny", icon: Map },
 ];
 
 const practiceModes: Array<{ id: PracticeMode; label: string }> = [
@@ -191,33 +187,16 @@ function App() {
   const [typedAnswer, setTypedAnswer] = useState("");
   const [quizScore, setQuizScore] = useState(0);
   const [voiceBusy, setVoiceBusy] = useState(false);
-  const [voiceStatus, setVoiceStatus] = useState("Kontroluju, jestli je připravený AI hlas.");
-  const [voiceReadiness, setVoiceReadiness] = useState<VoiceReadiness["status"]>("unknown");
-  const [deviceVoice, setDeviceVoice] = useState<string | null>(null);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
   }, [progress]);
-
-  useEffect(() => {
-    getDeviceVoiceName().then(setDeviceVoice).catch(() => setDeviceVoice(null));
-    checkAiVoiceReadiness()
-      .then((result) => {
-        setVoiceReadiness(result.status);
-        setVoiceStatus(result.message);
-      })
-      .catch(() => {
-        setVoiceReadiness("unknown");
-        setVoiceStatus("AI hlas teď neodpověděl, použiju hlas zařízení.");
-      });
-  }, []);
 
   const today = getLocalDate();
   const totalSessions = useMemo(() => countSessions(progress), [progress]);
   const suggestedLesson = lessons[totalSessions % lessons.length];
   const activeLesson = lessons.find((lesson) => lesson.id === activeLessonId) ?? lessons[0];
   const activeLessonIndex = lessons.findIndex((lesson) => lesson.id === activeLesson.id);
-  const currentCycle = Math.floor(totalSessions / lessons.length) + 1;
   const cycleProgress = ((totalSessions % lessons.length) / lessons.length) * 100;
   const todayDone = progress.completedDates.includes(today);
 
@@ -246,10 +225,11 @@ function App() {
 
   async function playItalian(text: string, slow = false) {
     setVoiceBusy(true);
-    setVoiceStatus(slow ? "Připravuju pomalý poslech..." : "Připravuju hlas...");
-    const result: SpeakResult = await speakItalian(text, { slow });
-    setVoiceStatus(result.message);
-    setVoiceBusy(false);
+    try {
+      await speakItalian(text, { slow });
+    } finally {
+      setVoiceBusy(false);
+    }
   }
 
   function startDailyLesson() {
@@ -381,7 +361,7 @@ function App() {
         <aside className="side-panel">
           <section className="daily-panel">
             <div className="panel-heading">
-              <span className="eyebrow">Dnešní porce</span>
+              <span className="eyebrow">Dnešní lekce</span>
               {todayDone ? (
                 <span className="done-chip">
                   <Check size={16} /> splněno
@@ -392,7 +372,7 @@ function App() {
             <p>{activeLesson.goal}</p>
             <div className="mini-meta">
               <span>{activeLesson.minutes} min</span>
-              <span>cyklus {currentCycle}</span>
+              <span>den {activeLesson.day}</span>
               <span>{activeLesson.scene}</span>
             </div>
             <div className="quick-actions">
@@ -400,9 +380,9 @@ function App() {
                 <Play size={18} />
                 Spustit
               </button>
-              <button className="secondary-button" type="button" onClick={() => setActiveTab("train")}>
-                <Dumbbell size={18} />
-                Trénink
+              <button className="secondary-button" type="button" onClick={() => setActiveTab("journey")}>
+                <Map size={18} />
+                Dny
               </button>
             </div>
           </section>
@@ -410,7 +390,7 @@ function App() {
           <section className="stats-strip" aria-label="Pokrok">
             <div>
               <strong>{totalSessions}</strong>
-              <span>porcí</span>
+              <span>dnů</span>
             </div>
             <div>
               <strong>{knownWords}</strong>
@@ -418,7 +398,7 @@ function App() {
             </div>
             <div>
               <strong>{progress.trainingCount}</strong>
-              <span>drilů</span>
+              <span>cvičení</span>
             </div>
           </section>
 
@@ -441,20 +421,20 @@ function App() {
           </section>
 
           <section className="topic-panel">
-            <span className="eyebrow">Témata</span>
+            <span className="eyebrow">Dny kurzu</span>
             <div className="topic-list">
               {lessons.map((lesson) => {
                 const count = progress.completedCounts[lesson.id] ?? 0;
                 const isActive = lesson.id === activeLesson.id;
                 return (
                   <button
-                    className={`topic-button ${isActive ? "is-active" : ""}`}
+                    className={`topic-button ${isActive ? "is-active" : ""} ${count ? "is-complete" : "is-pending"}`}
                     key={lesson.id}
                     type="button"
                     onClick={() => openLesson(lesson.id)}
                   >
-                    <span>{lesson.day}. {lesson.title}</span>
-                    <span>{count ? `${count}x` : <ChevronRight size={16} />}</span>
+                    <span>Den {lesson.day}: {lesson.title}</span>
+                    <span>{count ? "hotovo" : <ChevronRight size={16} />}</span>
                   </button>
                 );
               })}
@@ -477,18 +457,9 @@ function App() {
             </div>
           </section>
 
-          <VoicePanel
-            lesson={activeLesson}
-            suggestedLesson={suggestedLesson}
-            onStart={startDailyLesson}
-            onSpeak={playItalian}
-            voiceBusy={voiceBusy}
-            voiceStatus={voiceStatus}
-            voiceReadiness={voiceReadiness}
-            deviceVoice={deviceVoice}
-          />
+          <GuidePanel suggestedLesson={suggestedLesson} totalSessions={totalSessions} onStart={startDailyLesson} voiceBusy={voiceBusy} />
 
-          <GuidePanel suggestedLesson={suggestedLesson} totalSessions={totalSessions} />
+          <VoicePanel lesson={activeLesson} onSpeak={playItalian} voiceBusy={voiceBusy} />
 
           <nav className="tabs" aria-label="Učicí režimy">
             {tabItems.map(({ id, label, icon: Icon }) => (
@@ -575,41 +546,26 @@ function App() {
 
 function VoicePanel({
   lesson,
-  suggestedLesson,
-  onStart,
   onSpeak,
   voiceBusy,
-  voiceStatus,
-  voiceReadiness,
-  deviceVoice,
 }: {
   lesson: Lesson;
-  suggestedLesson: Lesson;
-  onStart: () => void;
   onSpeak: (text: string, slow?: boolean) => void;
   voiceBusy: boolean;
-  voiceStatus: string;
-  voiceReadiness: VoiceReadiness["status"];
-  deviceVoice: string | null;
 }) {
   const sample = lesson.phrases[0]?.it ?? lesson.words[0]?.it ?? "Ciao";
 
   return (
-    <section className="voice-panel" data-accent={lesson.accent} data-status={voiceReadiness}>
+    <section className="voice-panel" data-accent={lesson.accent}>
       <div className="voice-copy">
         <span className="eyebrow">
           <Sparkles size={15} />
-          Výslovnost
+          Poslech
         </span>
-        <strong>AI hlas pro italštinu</strong>
-        <small>{voiceStatus}</small>
-        <small className="voice-disclosure">Syntetický hlas, ne nahrávka člověka.</small>
+        <strong>Nejdřív poslouchej, potom opakuj nahlas.</strong>
+        <small>Pomalý poslech pomůže chytit přízvuk a rytmus věty.</small>
       </div>
       <div className="voice-actions">
-        <button className="primary-button voice-start-button" type="button" onClick={onStart} disabled={voiceBusy}>
-          <Play size={18} />
-          Spustit den {suggestedLesson.day}
-        </button>
         <button className="secondary-button" type="button" onClick={() => onSpeak(sample, true)} disabled={voiceBusy}>
           <Ear size={18} />
           Pomalu
@@ -619,7 +575,6 @@ function VoicePanel({
           Ukázka
         </button>
       </div>
-      <span className="voice-fallback">{deviceVoice ? `Fallback: ${deviceVoice}` : "Fallback: hlas zařízení"}</span>
     </section>
   );
 }
@@ -627,18 +582,26 @@ function VoicePanel({
 function GuidePanel({
   suggestedLesson,
   totalSessions,
+  onStart,
+  voiceBusy,
 }: {
   suggestedLesson: Lesson;
   totalSessions: number;
+  onStart: () => void;
+  voiceBusy: boolean;
 }) {
   return (
     <section className="guide-panel">
       <div className="guide-main">
-        <span className="eyebrow">Kde začít</span>
-        <h2>Dnes začni lekcí {suggestedLesson.day}: {suggestedLesson.title}</h2>
+        <span className="eyebrow">Začni tady</span>
+        <h2>Den {suggestedLesson.day}: {suggestedLesson.title}</h2>
         <p>
-          Každý den stačí pár minut: poslech, zopakovat nahlas, krátký trénink a test. Po zapsání porce se příště nabídne další lekce.
+          Stiskni spustit. Aplikace tě provede poslechem, krátkým procvičením a větami nahlas.
         </p>
+        <button className="primary-button guide-start-button" type="button" onClick={onStart} disabled={voiceBusy}>
+          <Play size={18} />
+          Spustit dnešní den
+        </button>
       </div>
       <div className="guide-steps" aria-label="Postup učení">
         <div>
@@ -651,11 +614,11 @@ function GuidePanel({
         </div>
         <div>
           <strong>3</strong>
-          <span>Test</span>
+          <span>Dokončit</span>
         </div>
       </div>
       <p className="guide-note">
-        Máš hotovo {totalSessions} porcí. Když má mamka chuť, může stejný den udělat další lekce; aplikace ji nebude brzdit.
+        Hotovo máš {totalSessions} dnů. Další den se nabídne automaticky, ale v přehledu dnů můžeš pokračovat dopředu kdykoli.
       </p>
     </section>
   );
@@ -720,10 +683,10 @@ function LessonView({
       </div>
 
       <div className="finish-row">
-        <span>{completedCount ? `Tahle lekce už proběhla ${completedCount}x.` : "První průchod tímhle tématem."}</span>
+        <span>{completedCount ? "Tenhle den už je hotový. Můžeš si ho kdykoli zopakovat." : "Až projdeš poslech a procvičení, dokonči den."}</span>
         <button className="primary-button" type="button" onClick={onComplete}>
           <CalendarCheck size={18} />
-          Zapsat porci
+          Dokončit den
         </button>
       </div>
     </div>
@@ -1061,7 +1024,7 @@ function QuizView({
         <p>{quizScore === lesson.quiz.length ? "Čistá práce." : "Další průchod to pěkně srovná."}</p>
         <button className="primary-button" type="button" onClick={markComplete}>
           <CalendarCheck size={18} />
-          Zapsat porci
+          Dokončit den
         </button>
       </div>
     );
@@ -1145,8 +1108,8 @@ function JourneyView({
     <div className="journey-view">
       <div className="surface-heading">
         <div>
-          <span className="eyebrow">Cesta</span>
-          <h2>Malé jisté kroky</h2>
+          <span className="eyebrow">Dny kurzu</span>
+          <h2>Vyber den</h2>
         </div>
         <span className="journey-position">
           <Home size={17} />
@@ -1158,18 +1121,19 @@ function JourneyView({
         {lessons.map((lesson) => {
           const count = completedCounts[lesson.id] ?? 0;
           const active = lesson.id === activeLessonId;
+          const status = count ? "complete" : active ? "current" : "pending";
           return (
             <button
               key={lesson.id}
               type="button"
-              className={`journey-tile ${active ? "is-active" : ""}`}
+              className={`journey-tile is-${status}`}
               data-accent={lesson.accent}
               onClick={() => openLesson(lesson.id)}
             >
               <span className="journey-day">{lesson.day}</span>
-              <strong>{lesson.title}</strong>
+              <strong>Den {lesson.day}: {lesson.title}</strong>
               <small>{lesson.goal}</small>
-              <span className="journey-count">{count ? `${count}x hotovo` : `${lesson.minutes} min`}</span>
+              <span className="journey-count">{count ? "hotovo" : active ? "dnes" : "ještě neprošlo"}</span>
             </button>
           );
         })}
