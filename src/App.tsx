@@ -1133,7 +1133,7 @@ function JourneyView({
               <span className="journey-day">{lesson.day}</span>
               <strong>Den {lesson.day}: {lesson.title}</strong>
               <small>{lesson.goal}</small>
-              <span className="journey-count">{count ? "hotovo" : active ? "dnes" : "ještě neprošlo"}</span>
+              <span className="journey-count">{count ? "hotovo" : active ? "dnes" : "zatím nedoděláno"}</span>
             </button>
           );
         })}
